@@ -1,0 +1,37 @@
+[package]
+name = "fakecard"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "A fake PIV smart card for testing PC/SC clients"
+license = "Apache-2.0"
+readme = "README.md"
+publish = false
+
+[features]
+# The Discovery Object and piv-applet's opt-in behaviour for Yubico's clients. Needs a cardkit checkout that has
+# `with_discovery` and `with_yubikey_compatibility` (cardkit pull request 17); without them it does not compile.
+yubico = []
+
+[dependencies]
+# The card: a command-in, response-out PIV state machine, from the sibling checkout.
+piv-applet = { path = "../cardkit/crates/piv-applet" }
+piv-model = { path = "../cardkit/crates/piv-model" }
+# The software keys behind `piv_applet::KeyBackend`.
+des = "0.9"
+p256 = { version = "0.13", features = ["ecdsa", "ecdh"] }
+p384 = { version = "0.13", features = ["ecdsa", "ecdh"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+rsa = "0.9"
+
+# Key generation is many times slower without optimisation.
+[profile.dev.package."*"]
+opt-level = 3
+
+[lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

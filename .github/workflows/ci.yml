@@ -1,0 +1,47 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fakecard
+    steps:
+      # The path dependencies live next door; both repositories sit side by side in the workspace.
+      - uses: actions/checkout@v4
+        with:
+          path: fakecard
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/cardkit
+          path: cardkit
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+  msrv:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fakecard
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: fakecard
+      - uses: actions/checkout@v4
+        with:
+          repository: b1tninja-labs/cardkit
+          path: cardkit
+      - uses: dtolnay/rust-toolchain@1.85
+      # rust-toolchain.toml says stable and outranks the default the action sets; +toolchain outranks the file.
+      - run: cargo +1.85 test

@@ -8,11 +8,6 @@ license = "Apache-2.0"
 readme = "README.md"
 publish = false
 
-[features]
-# The Discovery Object and piv-applet's opt-in behaviour for Yubico's clients. Needs a cardkit checkout that has
-# `with_discovery` and `with_yubikey_compatibility` (cardkit pull request 17); without them it does not compile.
-yubico = []
-
 [dependencies]
 # The card: a command-in, response-out PIV state machine, from the sibling checkout.
 piv-applet = { path = "../cardkit/crates/piv-applet" }

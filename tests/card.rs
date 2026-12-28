@@ -173,3 +173,13 @@ fn put_data_is_read_back_and_survives_a_reset() {
     );
     assert_eq!(r, [0x53, 0x03, 1, 2, 3]);
 }
+
+#[test]
+fn only_the_default_card_answers_what_yubico_clients_send() {
+    // SELECT by the five-byte AID, as yubico-piv-tool and piv-go send it.
+    let select = [0x00, 0xA4, 0x04, 0x00, 0x05, 0xA0, 0, 0, 0x03, 0x08, 0x00];
+    let r = Card::new(ATR_FAKE.to_vec()).transmit(&select);
+    assert!(r.ends_with(&[0x90, 0x00]), "{r:02X?}");
+    let r = Card::standard(ATR_FAKE.to_vec()).transmit(&select);
+    assert_eq!(r, [0x6A, 0x82]);
+}

@@ -7,9 +7,11 @@ use std::time::{Duration, Instant};
 
 use fakecard::card::{Card, parse_atr};
 
-const USAGE: &str = "usage: fakecard [--vpcd 127.0.0.1:35963] [--atr fake|usb|pivkey|<hex>]
+const USAGE: &str =
+    "usage: fakecard [--vpcd 127.0.0.1:35963] [--atr fake|usb|pivkey|<hex>] [--standard]
 A fake PIV card for testing PC/SC clients. It protects nothing: PIN 123456, PUK 12345678,
-management key 010203040506070801020304050607080102030405060708.";
+management key 010203040506070801020304050607080102030405060708.
+--standard leaves out the Discovery Object and what Yubico's clients need.";
 
 /// The port `vpcd` listens on unless its reader configuration says otherwise.
 const DEFAULT_VPCD: &str = "127.0.0.1:35963";
@@ -20,12 +22,18 @@ const CONNECT_FOR: Duration = Duration::from_secs(10);
 struct Options {
     vpcd: SocketAddr,
     atr: Vec<u8>,
+    standard: bool,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut vpcd = DEFAULT_VPCD.to_string();
     let mut atr = "fake".to_string();
+    let mut standard = false;
     while let Some(flag) = args.next() {
+        if flag == "--standard" {
+            standard = true;
+            continue;
+        }
         let slot = match flag.as_str() {
             "--vpcd" => &mut vpcd,
             "--atr" => &mut atr,
@@ -40,7 +48,11 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         return Err(format!("{vpcd} is not a loopback address"));
     }
     let atr = parse_atr(&atr).ok_or_else(|| format!("{atr} is not an ATR"))?;
-    Ok(Options { vpcd, atr })
+    Ok(Options {
+        vpcd,
+        atr,
+        standard,
+    })
 }
 
 fn connect(address: SocketAddr) -> io::Result<TcpStream> {
@@ -59,7 +71,12 @@ fn run(options: Options) -> io::Result<()> {
     link.set_nodelay(true)?;
     let mut log = io::stdout().lock();
     writeln!(log, "connected to {}", options.vpcd)?;
-    fakecard::vpcd::serve(&mut link, &mut Card::new(options.atr), &mut log)
+    let mut card = if options.standard {
+        Card::standard(options.atr)
+    } else {
+        Card::new(options.atr)
+    };
+    fakecard::vpcd::serve(&mut link, &mut card, &mut log)
 }
 
 fn main() -> ExitCode {
@@ -90,6 +107,8 @@ mod tests {
     #[test]
     fn only_loopback_is_accepted() {
         assert!(args(&[]).is_ok());
+        assert!(!args(&[]).unwrap().standard);
+        assert!(args(&["--standard"]).unwrap().standard);
         assert!(args(&["--vpcd", "[::1]:35963"]).is_ok());
         assert!(args(&["--vpcd", "192.0.2.1:35963"]).is_err());
         assert!(args(&["--vpcd", "0.0.0.0:35963"]).is_err());

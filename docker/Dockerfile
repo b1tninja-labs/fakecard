@@ -4,13 +4,12 @@
 #   docker build -f docker/Dockerfile --build-context cardkit=../cardkit -t fakecard .
 
 FROM rust:1.85-slim-bookworm AS card
-ARG FEATURES=""
 WORKDIR /src
 COPY --from=cardkit Cargo.toml cardkit/
 COPY --from=cardkit crates cardkit/crates
 COPY Cargo.toml Cargo.lock fakecard/
 COPY src fakecard/src
-RUN cargo build --release --locked --manifest-path fakecard/Cargo.toml --features "$FEATURES"
+RUN cargo build --release --locked --manifest-path fakecard/Cargo.toml
 
 FROM golang:1.26.10
 RUN apt-get update && apt-get install -y --no-install-recommends \

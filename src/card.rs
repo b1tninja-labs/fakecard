@@ -10,6 +10,8 @@ use crate::store::MemoryStore;
 pub const PIN: &[u8] = b"123456";
 /// The public test PIN Unblocking Key.
 pub const PUK: &[u8; 8] = b"12345678";
+/// The firmware version GET VERSION reports to Yubico's clients.
+const VERSION: [u8; 3] = [5, 2, 4];
 /// The retry value of both.
 pub const RETRIES: u8 = 3;
 
@@ -71,13 +73,28 @@ pub struct Card {
 }
 
 impl Card {
-    /// A new card with the public defaults, a constructed CHUID and no asymmetric key or certificate.
+    /// A new card with the public defaults, a constructed CHUID and no asymmetric key or certificate, with the
+    /// Discovery Object and `piv-applet`'s setting for Yubico's clients, which cannot select the card without it.
     ///
     /// # Panics
     ///
     /// If `piv-applet` refuses the constant PIN or PUK, which would be a defect.
     #[must_use]
     pub fn new(atr: Vec<u8>) -> Self {
+        Self::build(atr, true)
+    }
+
+    /// The same card with neither: no Discovery Object, no Yubico instruction and no five-byte AID.
+    ///
+    /// # Panics
+    ///
+    /// As [`Card::new`].
+    #[must_use]
+    pub fn standard(atr: Vec<u8>) -> Self {
+        Self::build(atr, false)
+    }
+
+    fn build(atr: Vec<u8>, yubico: bool) -> Self {
         let mut store = MemoryStore::default();
         store.insert(DataObject::Chuid, chuid());
         let applet = PivApplet::new()
@@ -85,10 +102,11 @@ impl Card {
             .expect("the test PIN is valid")
             .with_puk(PUK, RETRIES)
             .expect("the test PUK is valid");
-        #[cfg(feature = "yubico")]
-        let applet = applet
-            .with_discovery()
-            .with_yubikey_compatibility([5, 2, 4]);
+        let applet = if yubico {
+            applet.with_discovery().with_yubikey_compatibility(VERSION)
+        } else {
+            applet
+        };
         Self {
             applet: applet.with_backend(SoftKeys::default()).with_store(store),
             atr,

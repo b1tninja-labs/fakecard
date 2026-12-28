@@ -1,13 +1,13 @@
 # fakecard roadmap: the obligation matrix
 
-Written 2026-12-27. Rows are `Status | Obligation | Anchor | Test`. `[ok]` is a row whose named test or battery check
+Written 2026-12-27, updated 2026-12-28. Rows are `Status | Obligation | Anchor | Test`. `[ok]` is a row whose named test or battery check
 passed; `[open]` is unbuilt, unseen, or seen not to work.
 
-A client row claims only what was run, on 2026-12-27, in `docker/Dockerfile`'s container (Debian 13, pcsc-lite
-2.3.3, vsmartcard 3.3), with the default ATR. Two builds were run:
+A client row claims only what was run, on 2026-12-28, in `docker/Dockerfile`'s container (Debian 13, pcsc-lite
+2.3.3, vsmartcard 3.3), with the default ATR. with `cardkit` `c184288`. Two cards were run:
 
-- **main**: `cardkit` `0a79e07`, no features.
-- **yubico**: `cardkit` pull request 17 at `879565d`, feature `yubico`.
+- **default**: with the Discovery Object and `piv-applet`'s setting for Yubico's clients.
+- **standard** (`CARD=standard`): with neither.
 
 Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-go row were checked outside the card
 (OpenSSL or Go). Elsewhere a check is the client's exit status.
@@ -27,10 +27,10 @@ Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-
 | [ok] | `store.put`: PUT DATA is read back, after a reset too | SP 800-73-5 Part 2 §3.3.1 | card::put_data_is_read_back_and_survives_a_reset [broke: commit dropped; failed] |
 | [open] | `fault.rules`: inject status words, delays, cut replies and removal by rule | (no design yet) | (to be written) |
 | [open] | `prof.cards`: named card profiles (ATR, objects, keys, which features are on) | (no design yet) | (to be written) |
-| [open] | `dep.yubico`: drop the `yubico` feature once `cardkit` `main` has pull request 17 | cardkit pull request 17 | (none) |
+| [ok] | `card.profile`: the default card answers the five-byte AID Yubico's clients send, the standard card does not | cardkit `piv-applet`, Yubico setting | card::only_the_default_card_answers_what_yubico_clients_send [broke: standard card given the setting; failed] |
 | [open] | `host.windows`: the card behind a Windows `vpcd` reader | (not tried) | (not tried) |
 
-## OpenSC 0.26.1 (both builds)
+## OpenSC 0.26.1 (both cards)
 
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
@@ -40,7 +40,7 @@ Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-
 | [ok] | `opensc.pin`: changes the PIN; unblocks with the PUK through `pkcs15-tool` | `pkcs11-tool`, `pkcs15-tool` | battery opensc |
 | [open] | `opensc.unlock`: `pkcs11-tool --unlock-pin` fails: it sends CHANGE REFERENCE DATA with the PUK | `pkcs11-tool` | seen once by hand; no battery check |
 
-## yubico-piv-tool 2.7.1 (yubico build)
+## yubico-piv-tool 2.7.1 (default card)
 
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
@@ -51,14 +51,14 @@ Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-
 | [open] | `ypt.retired`: GENERATE in retired slot `82` is `6A86` | `piv-applet` | battery yubico (known limit) |
 | [open] | `ypt.vendor`: set-mgm-key, import-key and attest fail: not in the card | Yubico extensions | battery yubico (known limit) |
 
-## ykcs11 2.7.1 (yubico build)
+## ykcs11 2.7.1 (default card)
 
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
 | [ok] | `ykcs11.use`: sees the token, lists a certificate, signs with RSA 2048 and P-256, generates a P-256 key | `libykcs11.so` | battery ykcs11 |
 | [open] | `ykcs11.more`: decryption, derivation, PIN operations and object writes are untried | `libykcs11.so` | (to be written) |
 
-## yubikey-manager 5.7.1 (yubico build)
+## yubikey-manager 5.7.1 (default card)
 
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
@@ -66,7 +66,7 @@ Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-
 | [open] | `ykman.mgm`: change-management-key fails: not in the card | `ykman piv access` | battery ykman (known limit) |
 | [open] | `ykman.usb`: with the `usb` ATR every check fails; the card log shows SELECT of the OTP application, `6A82` | `ykman` | `-e ATR=usb`, by hand |
 
-## piv-go 2.7.0 (yubico build)
+## piv-go 2.7.0 (default card)
 
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
@@ -74,8 +74,8 @@ Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-
 | [open] | `pivgo.serial`: no serial number (`6D00`) | Yubico extension | battery pivgo (known limit) |
 | [open] | `pivgo.mgm`: management key change is `6D00` | Yubico extension | battery pivgo (known limit) |
 
-## Yubico's clients on the main build
+## Yubico's clients with the standard card
 
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
-| [open] | `main.select`: `yubico-piv-tool`, `ykcs11`, yubikey-manager and piv-go cannot select the card; piv-go reports `6A82` | cardkit pull request 17 | battery yubico, ykcs11, ykman, pivgo |
+| [open] | `standard.select`: `yubico-piv-tool`, `ykcs11`, yubikey-manager and piv-go cannot select the card; piv-go reports `6A82` | SP 800-73-5 Part 2 §3.1.1 (the AID) | `CARD=standard`: battery yubico, ykcs11, ykman, pivgo |

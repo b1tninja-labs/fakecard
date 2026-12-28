@@ -6,7 +6,7 @@ A single crate.
 |---|---|
 | `src/backend.rs` | software keys behind `piv_applet::KeyBackend` |
 | `src/store.rs` | the in-memory `ObjectStore` |
-| `src/card.rs` | one card: applet setup, public defaults, ATRs |
+| `src/card.rs` | one card: applet setup (default and standard), public defaults, ATRs |
 | `src/vpcd.rs` | the `vpcd` framing and serve loop |
 | `src/main.rs` | arguments and the TCP connection |
 | `docker/` | the image, `battery.sh` and the piv-go checks |

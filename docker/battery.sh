@@ -5,6 +5,7 @@
 #
 #   battery [suite...]      suites: opensc yubico ykcs11 ykman pivgo (default: all)
 #   ATR=fake|usb|pivkey|<hex>   the Answer-to-Reset (default fake)
+#   CARD=standard               leave out what Yubico's clients need (default: with it)
 #   OUT=<dir>               where the card and pcscd logs go (default /tmp/out)
 set -u
 
@@ -20,7 +21,9 @@ MGM=010203040506070801020304050607080102030405060708
 FAILS=0
 PASSES=0
 LIMITS=0
-CARD=
+CARD_PID=
+CARD_FLAGS=()
+[ "${CARD:-}" = standard ] && CARD_FLAGS=(--standard)
 
 mkdir -p "$OUT"
 work=$(mktemp -d)
@@ -53,8 +56,8 @@ limit() {
 }
 
 start_card() {
-    fakecard --atr "$ATR" >"$OUT/card-$1.log" 2>&1 &
-    CARD=$!
+    fakecard --atr "$ATR" "${CARD_FLAGS[@]}" >"$OUT/card-$1.log" 2>&1 &
+    CARD_PID=$!
     for _ in $(seq 100); do
         opensc-tool -a >/dev/null 2>&1 && return 0
         sleep 0.2
@@ -65,8 +68,8 @@ start_card() {
 }
 
 stop_card() {
-    kill "$CARD"
-    wait "$CARD" 2>/dev/null
+    kill "$CARD_PID"
+    wait "$CARD_PID" 2>/dev/null
     for _ in $(seq 100); do
         opensc-tool -a >/dev/null 2>&1 || return 0
         sleep 0.2
@@ -278,7 +281,7 @@ printf 'fakecard client battery\n' >msg
 
 suites=("$@")
 [ ${#suites[@]} -gt 0 ] || suites=(opensc yubico ykcs11 ykman pivgo)
-echo "ATR: $ATR"
+echo "ATR: $ATR, card: ${CARD:-default}"
 for suite in "${suites[@]}"; do
     echo "== $suite"
     rm -f ./*.pub ./*.pem ./*.key

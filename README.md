@@ -42,8 +42,8 @@ cargo run --release
 ```
 
 It connects to a `vpcd` on `127.0.0.1:35963` (waiting up to 10 s) and is the card until the link closes. It
-connects only to loopback. `--vpcd <address:port>` and `--atr <name or hex>` change the defaults, and `--standard` leaves out the Discovery
-Object and what Yubico's clients need. The card has been
+connects only to loopback. `--vpcd <address:port>` and `--atr <name or hex>` change the defaults, `--standard` leaves out the Discovery
+Object and what Yubico's clients need, and `--profile <name>` picks a [ready-made card](#profiles). The card has been
 run this way only inside the container, on Linux.
 
 | `--atr` | Answer-to-Reset | Seen |
@@ -51,6 +51,30 @@ run this way only inside the container, on Linux.
 | `fake` (default) | historical bytes `fakecard` | the best results |
 | `usb` | `T0` high nibble `F` | yubikey-manager looks for Yubico's OTP application and fails every check |
 | `pivkey` | `3B 80 80 01 01` | OpenSC takes it for a PivKey card and offers no elliptic curve |
+
+## Profiles
+
+`--profile <name>` picks a ready-made card. Every profile has the CHUID and the public PIN, PUK and management key,
+and answers with the `fake` ATR.
+
+| `--profile` | keys and certificates | PIN / PUK retries left | Yubico's clients |
+|---|---|---|---|
+| `default` (without the flag) | none | 3 / 3 | yes |
+| `provisioned` | P-256 in `9A`, `9C`, `9D`, `9E` | 3 / 3 | yes |
+| `standard` | as `provisioned` | 3 / 3 | no |
+| `pin-last-try` | as `provisioned` | 1 / 3 | yes |
+| `pin-blocked` | as `provisioned` | 0 / 3; the PUK unblocks | yes |
+| `locked` | as `provisioned` | 0 / 0 | yes |
+
+The other flags apply on top of the profile, in any order: `--atr` replaces its ATR, and `--standard` takes the
+Discovery Object and the Yubico setting from any profile. Nothing puts them back on `standard`. With `--atr pivkey`,
+OpenSC offers no elliptic curve, which is all the preloaded keys are.
+
+**The preloaded keys are public.** The private scalar of each is its key reference 32 times over (`9A9A..9A`), and
+the certificate in `src/certs/` is self-signed, with the subject `CN=fakecard PUBLIC TEST KEY <slot>`, valid 2020 to
+2049.
+
+The battery does not take a profile.
 
 ## Develop
 

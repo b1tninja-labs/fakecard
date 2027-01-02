@@ -6,5 +6,6 @@
 
 pub mod backend;
 pub mod card;
+pub mod profile;
 pub mod store;
 pub mod vpcd;

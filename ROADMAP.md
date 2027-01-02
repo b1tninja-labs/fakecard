@@ -26,7 +26,12 @@ Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-
 | [ok] | `key.rsa`: the RSA 2048 private operation inverts the public one | SP 800-73-5 Part 2 Appendix A.4 | card::an_rsa_2048_private_operation_inverts_the_public_one [broke: public exponent used; failed] |
 | [ok] | `store.put`: PUT DATA is read back, after a reset too | SP 800-73-5 Part 2 §3.3.1 | card::put_data_is_read_back_and_survives_a_reset [broke: commit dropped; failed] |
 | [open] | `fault.rules`: inject status words, delays, cut replies and removal by rule | (no design yet) | (to be written) |
-| [open] | `prof.cards`: named card profiles (ATR, objects, keys, which features are on) | (no design yet) | (to be written) |
+| [ok] | `prof.cards`: `--profile` picks `default`, `provisioned`, `standard`, `pin-last-try`, `pin-blocked` or `locked`, beside `--atr` and `--standard`; all use the `fake` ATR | `README.md` | card::the_profiles_are_named [broke: `locked` mapped to `pin-blocked`; failed]; tests::a_profile_is_chosen_by_name_beside_the_other_flags [broke: value given to `--atr`; failed] |
+| [ok] | `prof.keys`: the preloaded P-256 keys in `9A`, `9C`, `9E` sign and the one in `9D` agrees, as their certificates' public keys say | SP 800-73-5 Part 2 §3.2.4 | card::the_preloaded_signature_keys_match_their_certificates, card::the_preloaded_key_management_key_matches_its_certificate [broke: another scalar held; both failed] |
+| [ok] | `prof.empty`: `default` holds no certificate, the other profiles do | SP 800-73-5 Part 2 §3.1.2 | card::only_the_default_profile_holds_no_certificate [broke: every profile preloaded; failed] |
+| [ok] | `prof.retries`: one PIN retry left; PIN blocked and unblocked by the PUK; PIN and PUK blocked | SP 800-73-5 Part 2 §3.2.1, §3.2.3 | card::a_profile_sets_the_retries_left [broke: two retries left; failed] |
+| [ok] | `prof.standard`: `standard`, or `--standard` on a profile, refuses the five-byte AID | cardkit `piv-applet`, Yubico setting | card::the_standard_profile_and_flag_leave_out_what_yubico_clients_send [broke: flag ignored; failed] |
+| [open] | `prof.clients`: OpenSC signs and derives with the preloaded keys and unblocks `pin-blocked`; `yubico-piv-tool` and `ykman` show the certificates and retries left; piv-go untried | the clients below | seen once by hand on 2027-01-01; no battery check |
 | [ok] | `card.profile`: the default card answers the five-byte AID Yubico's clients send, the standard card does not | cardkit `piv-applet`, Yubico setting | card::only_the_default_card_answers_what_yubico_clients_send [broke: standard card given the setting; failed] |
 | [open] | `host.windows`: the card behind a Windows `vpcd` reader | (not tried) | (not tried) |
 

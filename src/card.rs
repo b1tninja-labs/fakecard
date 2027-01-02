@@ -4,6 +4,7 @@ use piv_applet::{MAX_RESPONSE_LEN, PivApplet};
 use piv_model::DataObject;
 
 use crate::backend::SoftKeys;
+use crate::profile::{KEYS, Profile};
 use crate::store::MemoryStore;
 
 /// The public test PIN.
@@ -66,6 +67,17 @@ fn chuid() -> Vec<u8> {
     value
 }
 
+/// The value of a certificate object: the certificate, `CertInfo` of an uncompressed one and the empty error
+/// detection code (SP 800-73-5 Part 1 Appendix A).
+fn certificate_object(der: &[u8]) -> Vec<u8> {
+    let length = u16::try_from(der.len()).expect("a short certificate");
+    let mut value = vec![0x70, 0x82];
+    value.extend(length.to_be_bytes());
+    value.extend(der);
+    value.extend([0x71, 1, 0, 0xFE, 0]);
+    value
+}
+
 /// A card that is powered: commands go in, responses come out.
 pub struct Card {
     applet: PivApplet<'static, SoftKeys, MemoryStore>,
@@ -81,7 +93,7 @@ impl Card {
     /// If `piv-applet` refuses the constant PIN or PUK, which would be a defect.
     #[must_use]
     pub fn new(atr: Vec<u8>) -> Self {
-        Self::build(atr, true)
+        Self::with_profile(Profile::Default, atr, false)
     }
 
     /// The same card with neither: no Discovery Object, no Yubico instruction and no five-byte AID.
@@ -91,24 +103,40 @@ impl Card {
     /// As [`Card::new`].
     #[must_use]
     pub fn standard(atr: Vec<u8>) -> Self {
-        Self::build(atr, false)
+        Self::with_profile(Profile::Default, atr, true)
     }
 
-    fn build(atr: Vec<u8>, yubico: bool) -> Self {
+    /// A new card as `profile` describes it. `standard` leaves out the Discovery Object and what Yubico's
+    /// clients need from any profile; [`Profile::Standard`] leaves them out without it.
+    ///
+    /// # Panics
+    ///
+    /// As [`Card::new`].
+    #[must_use]
+    pub fn with_profile(profile: Profile, atr: Vec<u8>, standard: bool) -> Self {
         let mut store = MemoryStore::default();
+        let mut keys = SoftKeys::default();
         store.insert(DataObject::Chuid, chuid());
+        if profile != Profile::Default {
+            for (key, object, der) in KEYS {
+                keys.hold_test_key(key);
+                store.insert(object, certificate_object(der));
+            }
+        }
+        let (pin_left, puk_left) = profile.retries_left();
         let applet = PivApplet::new()
-            .with_pin(PIN, RETRIES)
+            .with_pin_retries_left(PIN, RETRIES, pin_left)
             .expect("the test PIN is valid")
-            .with_puk(PUK, RETRIES)
+            .with_puk_retries_left(PUK, RETRIES, puk_left)
             .expect("the test PUK is valid");
-        let applet = if yubico {
-            applet.with_discovery().with_yubikey_compatibility(VERSION)
-        } else {
+        let plain = standard || profile == Profile::Standard;
+        let applet = if plain {
             applet
+        } else {
+            applet.with_discovery().with_yubikey_compatibility(VERSION)
         };
         Self {
-            applet: applet.with_backend(SoftKeys::default()).with_store(store),
+            applet: applet.with_backend(keys).with_store(store),
             atr,
         }
     }

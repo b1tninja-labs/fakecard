@@ -4,6 +4,7 @@ use des::TdesEde3;
 use des::cipher::{BlockCipherDecrypt, KeyInit};
 use fakecard::backend::MANAGEMENT_KEY;
 use fakecard::card::{ATR_FAKE, ATR_PIVKEY, ATR_USB, Card, parse_atr};
+use fakecard::profile::Profile;
 use rsa::{BigUint, RsaPublicKey, traits::PublicKeyParts};
 
 /// SELECT of the PIV application by its AID without the version, SP 800-73-5 Part 2 §3.1.1.
@@ -182,4 +183,152 @@ fn only_the_default_card_answers_what_yubico_clients_send() {
     assert!(r.ends_with(&[0x90, 0x00]), "{r:02X?}");
     let r = Card::standard(ATR_FAKE.to_vec()).transmit(&select);
     assert_eq!(r, [0x6A, 0x82]);
+}
+
+/// The certificate of the object with the last tag byte `tag` (`5FC1xx`), or the status word.
+fn certificate(card: &mut Card, tag: u8) -> Vec<u8> {
+    let command = [
+        0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C, 0x03, 0x5F, 0xC1, tag, 0x00,
+    ];
+    let object = exchange(card, &command);
+    tlv(0x70, tlv(0x53, &object).0).0.to_vec()
+}
+
+/// The P-256 point in a certificate: what follows `BIT STRING, 66 bytes, no unused bits`.
+fn point(der: &[u8]) -> &[u8] {
+    let at = der.windows(4).position(|w| w == [0x03, 0x42, 0x00, 0x04]);
+    &der[at.unwrap() + 3..][..65]
+}
+
+fn profiled(profile: Profile) -> Card {
+    let mut card = Card::with_profile(profile, ATR_FAKE.to_vec(), false);
+    exchange(&mut card, &SELECT);
+    card
+}
+
+#[test]
+fn the_profiles_are_named() {
+    for (name, profile) in [
+        ("default", Profile::Default),
+        ("provisioned", Profile::Provisioned),
+        ("standard", Profile::Standard),
+        ("pin-last-try", Profile::PinLastTry),
+        ("pin-blocked", Profile::PinBlocked),
+        ("locked", Profile::Locked),
+    ] {
+        assert_eq!(Profile::parse(name), Some(profile));
+    }
+    assert_eq!(Profile::parse("Default"), None);
+}
+
+#[test]
+fn the_preloaded_signature_keys_match_their_certificates() {
+    use p256::ecdsa::signature::hazmat::PrehashVerifier;
+    let mut card = profiled(Profile::Provisioned);
+    for (key, tag) in [(0x9A, 0x05), (0x9C, 0x0A), (0x9E, 0x01)] {
+        let public = certificate(&mut card, tag);
+        let public = p256::ecdsa::VerifyingKey::from_sec1_bytes(point(&public)).unwrap();
+        // `9C` asks for a VERIFY right before each use.
+        exchange(&mut card, &VERIFY);
+        let hash = [0x5A; 32];
+        let mut command = vec![
+            0x00, 0x87, 0x11, key, 0x26, 0x7C, 0x24, 0x82, 0x00, 0x81, 0x20,
+        ];
+        command.extend(hash);
+        command.push(0x00);
+        let r = exchange(&mut card, &command);
+        let signature = tlv(0x82, tlv(0x7C, &r).0).0;
+        let signature = p256::ecdsa::Signature::from_der(signature).unwrap();
+        public.verify_prehash(&hash, &signature).unwrap();
+    }
+}
+
+#[test]
+fn the_preloaded_key_management_key_matches_its_certificate() {
+    use p256::elliptic_curve::sec1::ToEncodedPoint;
+    let mut card = profiled(Profile::Provisioned);
+    let public = certificate(&mut card, 0x0B);
+    let public = p256::PublicKey::from_sec1_bytes(point(&public)).unwrap();
+    let host = p256::SecretKey::from_slice(&[0x42; 32]).unwrap();
+    exchange(&mut card, &VERIFY);
+
+    let mut command = vec![
+        0x00, 0x87, 0x11, 0x9D, 0x47, 0x7C, 0x45, 0x82, 0x00, 0x85, 0x41,
+    ];
+    command.extend(host.public_key().to_encoded_point(false).as_bytes());
+    command.push(0x00);
+    let r = exchange(&mut card, &command);
+    let shared = p256::ecdh::diffie_hellman(host.to_nonzero_scalar(), public.as_affine());
+    assert_eq!(tlv(0x82, tlv(0x7C, &r).0).0, &shared.raw_secret_bytes()[..]);
+}
+
+#[test]
+fn only_the_default_profile_holds_no_certificate() {
+    let mut card = selected();
+    let get = [
+        0x00, 0xCB, 0x3F, 0xFF, 0x05, 0x5C, 0x03, 0x5F, 0xC1, 0x05, 0x00,
+    ];
+    assert_eq!(card.transmit(&get), [0x6A, 0x82]);
+    for profile in [
+        Profile::Provisioned,
+        Profile::Standard,
+        Profile::PinLastTry,
+        Profile::PinBlocked,
+        Profile::Locked,
+    ] {
+        certificate(&mut profiled(profile), 0x05);
+    }
+}
+
+#[test]
+fn a_profile_sets_the_retries_left() {
+    let query = [0x00, 0x20, 0x00, 0x80];
+    let mut wrong = VERIFY;
+    wrong[5] = b'9';
+    // RESET RETRY COUNTER with the public PUK and the public PIN, SP 800-73-5 Part 2 §3.2.3.
+    let mut unblock = vec![0x00, 0x2C, 0x00, 0x80, 0x10];
+    unblock.extend(b"12345678123456\xFF\xFF");
+
+    let mut card = profiled(Profile::PinLastTry);
+    assert_eq!(card.transmit(&query), [0x63, 0xC1]);
+    assert_eq!(card.transmit(&wrong), [0x63, 0xC0]);
+    assert_eq!(card.transmit(&VERIFY), [0x69, 0x83]);
+    assert_eq!(
+        profiled(Profile::PinLastTry).transmit(&VERIFY),
+        [0x90, 0x00]
+    );
+
+    let mut card = profiled(Profile::PinBlocked);
+    assert_eq!(card.transmit(&VERIFY), [0x69, 0x83]);
+    assert_eq!(card.transmit(&unblock), [0x90, 0x00]);
+    assert_eq!(card.transmit(&VERIFY), [0x90, 0x00]);
+
+    let mut card = profiled(Profile::Locked);
+    assert_eq!(card.transmit(&VERIFY), [0x69, 0x83]);
+    assert_eq!(card.transmit(&unblock), [0x69, 0x83]);
+
+    assert_eq!(
+        profiled(Profile::Provisioned).transmit(&query),
+        [0x63, 0xC3]
+    );
+}
+
+#[test]
+fn the_standard_profile_and_flag_leave_out_what_yubico_clients_send() {
+    let select = [0x00, 0xA4, 0x04, 0x00, 0x05, 0xA0, 0, 0, 0x03, 0x08, 0x00];
+    for (profile, standard, answers) in [
+        (Profile::Provisioned, false, true),
+        (Profile::Provisioned, true, false),
+        (Profile::Standard, false, false),
+        (Profile::Standard, true, false),
+    ] {
+        let r = Card::with_profile(profile, ATR_FAKE.to_vec(), standard).transmit(&select);
+        assert_eq!(
+            r.ends_with(&[0x90, 0x00]),
+            answers,
+            "{profile:?} {standard}"
+        );
+    }
+    let card = Card::with_profile(Profile::Locked, ATR_USB.to_vec(), false);
+    assert_eq!(card.atr(), ATR_USB);
 }

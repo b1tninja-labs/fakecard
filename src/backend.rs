@@ -23,13 +23,19 @@ enum Key {
     P384(p384::SecretKey),
 }
 
-/// The keys of one card: the fixed management key and whatever has been generated since it was made.
+/// The keys of one card: the fixed management key, its profile's test keys and whatever has been generated.
 #[derive(Default)]
 pub struct SoftKeys {
     held: Vec<(u8, Key)>,
 }
 
 impl SoftKeys {
+    /// Holds the public test key of `key`: the P-256 scalar that is the key reference 32 times over.
+    pub(crate) fn hold_test_key(&mut self, key: u8) {
+        let scalar = p256::SecretKey::from_slice(&[key; 32]).expect("below the order of P-256");
+        self.held.push((key, Key::P256(scalar)));
+    }
+
     fn find(&self, key: KeyRef) -> Result<&Key, KeyError> {
         self.held
             .iter()

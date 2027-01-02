@@ -6,5 +6,6 @@
 
 pub mod backend;
 pub mod card;
+pub mod fault;
 pub mod store;
 pub mod vpcd;

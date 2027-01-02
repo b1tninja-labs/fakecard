@@ -2,16 +2,20 @@
 
 use std::io::{self, Write};
 use std::net::{SocketAddr, TcpStream};
+use std::path::Path;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
 use fakecard::card::{Card, parse_atr};
+use fakecard::fault::Faults;
+use fakecard::vpcd::{End, serve_with};
 
 const USAGE: &str =
-    "usage: fakecard [--vpcd 127.0.0.1:35963] [--atr fake|usb|pivkey|<hex>] [--standard]
+    "usage: fakecard [--vpcd 127.0.0.1:35963] [--atr fake|usb|pivkey|<hex>] [--standard] [--faults <path>]
 A fake PIV card for testing PC/SC clients. It protects nothing: PIN 123456, PUK 12345678,
 management key 010203040506070801020304050607080102030405060708.
---standard leaves out the Discovery Object and what Yubico's clients need.";
+--standard leaves out the Discovery Object and what Yubico's clients need.
+--faults loads fault injection rules (README.md).";
 
 /// The port `vpcd` listens on unless its reader configuration says otherwise.
 const DEFAULT_VPCD: &str = "127.0.0.1:35963";
@@ -23,15 +27,24 @@ struct Options {
     vpcd: SocketAddr,
     atr: Vec<u8>,
     standard: bool,
+    faults: Faults,
 }
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
     let mut vpcd = DEFAULT_VPCD.to_string();
     let mut atr = "fake".to_string();
     let mut standard = false;
+    let mut faults = None;
     while let Some(flag) = args.next() {
         if flag == "--standard" {
             standard = true;
+            continue;
+        }
+        if flag == "--faults" {
+            let path = args.next().ok_or("--faults needs a value")?;
+            if faults.replace(Faults::load(Path::new(&path))?).is_some() {
+                return Err("--faults was given twice".into());
+            }
             continue;
         }
         let slot = match flag.as_str() {
@@ -52,6 +65,7 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Options, String> {
         vpcd,
         atr,
         standard,
+        faults: faults.unwrap_or_default(),
     })
 }
 
@@ -67,16 +81,25 @@ fn connect(address: SocketAddr) -> io::Result<TcpStream> {
 }
 
 fn run(options: Options) -> io::Result<()> {
-    let mut link = connect(options.vpcd)?;
-    link.set_nodelay(true)?;
     let mut log = io::stdout().lock();
-    writeln!(log, "connected to {}", options.vpcd)?;
+    let mut faults = options.faults;
     let mut card = if options.standard {
         Card::standard(options.atr)
     } else {
         Card::new(options.atr)
     };
-    fakecard::vpcd::serve(&mut link, &mut card, &mut log)
+    loop {
+        let mut link = connect(options.vpcd)?;
+        link.set_nodelay(true)?;
+        writeln!(log, "connected to {}", options.vpcd)?;
+        match serve_with(&mut link, &mut card, &mut faults, &mut log)? {
+            End::Closed | End::Dropped => return Ok(()),
+            End::Removed(away) => {
+                drop(link);
+                std::thread::sleep(away);
+            }
+        }
+    }
 }
 
 fn main() -> ExitCode {
@@ -112,6 +135,12 @@ mod tests {
         assert!(args(&["--vpcd", "[::1]:35963"]).is_ok());
         assert!(args(&["--vpcd", "192.0.2.1:35963"]).is_err());
         assert!(args(&["--vpcd", "0.0.0.0:35963"]).is_err());
+    }
+
+    #[test]
+    fn a_fault_file_that_cannot_be_read_is_refused() {
+        assert!(args(&["--faults"]).is_err());
+        assert!(args(&["--faults", "no/such/file"]).is_err());
     }
 
     #[test]

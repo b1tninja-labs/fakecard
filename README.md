@@ -42,8 +42,8 @@ cargo run --release
 ```
 
 It connects to a `vpcd` on `127.0.0.1:35963` (waiting up to 10 s) and is the card until the link closes. It
-connects only to loopback. `--vpcd <address:port>` and `--atr <name or hex>` change the defaults, and `--standard` leaves out the Discovery
-Object and what Yubico's clients need. The card has been
+connects only to loopback. `--vpcd <address:port>` and `--atr <name or hex>` change the defaults, `--standard` leaves out the Discovery
+Object and what Yubico's clients need, and `--faults <path>` is described below. The card has been
 run this way only inside the container, on Linux.
 
 | `--atr` | Answer-to-Reset | Seen |
@@ -51,6 +51,47 @@ run this way only inside the container, on Linux.
 | `fake` (default) | historical bytes `fakecard` | the best results |
 | `usb` | `T0` high nibble `F` | yubikey-manager looks for Yubico's OTP application and fails every check |
 | `pivkey` | `3B 80 80 01 01` | OpenSC takes it for a PivKey card and offers no elliptic curve |
+
+## Fault injection
+
+`--faults <path>` loads rules that make the card misbehave, to test how a client handles errors. There are none
+without it, and nothing is random. One rule per line; `#` starts a comment:
+
+```text
+<cla> <ins> <p1> <p2> <action> [skip=<n>] [times=<n>]
+```
+
+```text
+00 20 00 80 sw 6983 skip=1     # from the second VERIFY of the PIN on, answer "blocked"
+00 87 *  *  delay 5000         # every GENERAL AUTHENTICATE answers 5 s late
+00 CB *  *  truncate 1 times=1 # the first GET DATA gets one byte back
+00 47 *  *  drop               # the link closes at GENERATE
+00 DB *  *  remove 2000        # PUT DATA pulls the card for 2 s
+```
+
+The header bytes are two hexadecimal digits, or `*` for any value. A message shorter than four bytes matches
+nothing.
+
+| action | what the host gets | does the card get the command? |
+|---|---|---|
+| `sw <xxxx>` | the status word and no data | **no**: PIN counters, keys and objects do not change |
+| `delay <ms>` | the card's reply, late | yes |
+| `truncate <n>` | the first `n` bytes (at least 1) of the card's reply; a shorter reply goes whole | yes |
+| `drop` | the link closes and `fakecard` exits 0 | no |
+| `remove <ms>` | the link closes; after `ms` the card connects again, reset, with its keys and objects | no |
+
+Every rule counts the commands its header matches, whether or not another rule took them. It applies from match
+`skip + 1` on, `times` times (without `times`, every time). Of the rules that apply, the first in the file is used.
+A malformed file is refused at start with its line number. A faulted command has a `!! faulted by line <n>` line in
+the log, between the command and the reply.
+
+Seen by hand with `pcsc-lite` 2.3.3 and vsmartcard 3.3, in the container:
+
+- After `drop` or `remove`, the `SCardTransmit` of that command **succeeded with an empty reply**; it did not fail.
+- `pcscd` only looks for the card now and then. `remove` of 200 ms or less went unnoticed: the old handle stayed
+  usable, on a card that had been reset. From 300 ms the removal was seen, and the old handle got
+  `SCARD_W_REMOVED_CARD`. Use 1000 or more.
+- `vpcd` waits for a reply with no time limit (its source sets none), so a long `delay` holds the host's call.
 
 ## Develop
 

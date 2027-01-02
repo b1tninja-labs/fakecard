@@ -8,6 +8,7 @@ A single crate.
 | `src/store.rs` | the in-memory `ObjectStore` |
 | `src/card.rs` | one card: applet setup (default and standard), public defaults, ATRs |
 | `src/vpcd.rs` | the `vpcd` framing and serve loop |
+| `src/fault.rs` | fault injection rules: the file format and which rule applies |
 | `src/main.rs` | arguments and the TCP connection |
 | `docker/` | the image, `battery.sh` and the piv-go checks |
 

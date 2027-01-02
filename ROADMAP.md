@@ -1,16 +1,17 @@
 # fakecard roadmap: the obligation matrix
 
-Written 2026-12-27, updated 2026-12-28. Rows are `Status | Obligation | Anchor | Test`. `[ok]` is a row whose named test or battery check
+Written 2026-12-27, updated 2027-01-01. Rows are `Status | Obligation | Anchor | Test`. `[ok]` is a row whose named test or battery check
 passed; `[open]` is unbuilt, unseen, or seen not to work.
 
-A client row claims only what was run, on 2026-12-28, in `docker/Dockerfile`'s container (Debian 13, pcsc-lite
-2.3.3, vsmartcard 3.3), with the default ATR. with `cardkit` `c184288`. Two cards were run:
+A client row claims only what was run, on 2027-01-01, in `docker/Dockerfile`'s container (Debian 13, pcsc-lite
+2.3.3, vsmartcard 3.3), with the default ATR and `cardkit` `c2d6c36`. The exception is `ykman.usb`, seen by hand on
+2026-12-28 with `c184288`. Two cards were run:
 
 - **default**: with the Discovery Object and `piv-applet`'s setting for Yubico's clients.
 - **standard** (`CARD=standard`): with neither.
 
 Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-go row were checked outside the card
-(OpenSSL or Go). Elsewhere a check is the client's exit status.
+(OpenSSL or Go). Elsewhere a check is the client's exit status, and for a wrong or blocked PIN its message too.
 
 ## Card
 
@@ -37,14 +38,14 @@ Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-
 | [ok] | `opensc.identify`: reads the ATR, names a PIV card, lists four certificates and the objects | `opensc-tool`, `pkcs15-tool`, `pkcs11-tool` | battery opensc |
 | [ok] | `opensc.provision`: `piv-tool` generates RSA 2048, RSA 3072, P-256 and P-384 keys and loads certificates (it exits 1 even so) | `piv-tool` | battery opensc |
 | [ok] | `opensc.use`: RSA 2048 and 3072, P-256 and P-384 signatures, RSA decryption, ECDH P-256 | `opensc-pkcs11.so` | battery opensc |
-| [ok] | `opensc.pin`: changes the PIN; unblocks with the PUK through `pkcs15-tool` | `pkcs11-tool`, `pkcs15-tool` | battery opensc |
-| [open] | `opensc.unlock`: `pkcs11-tool --unlock-pin` fails: it sends CHANGE REFERENCE DATA with the PUK | `pkcs11-tool` | seen once by hand; no battery check |
+| [ok] | `opensc.pin`: changes the PIN; reports a wrong and a blocked PIN; unblocks with the PUK through `pkcs15-tool` and signs with the new PIN | `pkcs11-tool`, `pkcs15-tool` | battery opensc |
+| [open] | `opensc.unlock`: `pkcs11-tool --unlock-pin` fails: it sends CHANGE REFERENCE DATA with the PUK, and no RESET RETRY COUNTER | `pkcs11-tool` | battery opensc (known limit) |
 
 ## yubico-piv-tool 2.7.1 (default card)
 
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
-| [ok] | `ypt.basic`: status, version, set-chuid, set-ccc, read and delete a certificate, PIN and PUK change, unblock | `yubico-piv-tool` | battery yubico |
+| [ok] | `ypt.basic`: status, version, set-chuid, set-ccc, read and delete a certificate, PIN and PUK change, unblock; reports a wrong and a blocked PIN | `yubico-piv-tool` | battery yubico |
 | [ok] | `ypt.keys`: generates RSA 2048, P-256, P-384, self-signs, imports certificates, test-signature, test-decipher with `9D` (ECDH and RSA) | `yubico-piv-tool` | battery yubico |
 | [open] | `ypt.kmk`: no self-signed certificate for the key management key: the card does not sign with `9D` | SP 800-73-5 Part 1 §5.1 | battery yubico (known limit) |
 | [open] | `ypt.rsa3072`: generation fails with no command sent; inferred: the client gates it on the firmware version, and the card says 5.2.4 | `yubico-piv-tool` | battery yubico (known limit) |
@@ -56,7 +57,10 @@ Signatures, certificates and shared secrets named in an OpenSC, `ykcs11` or piv-
 | Status | Obligation | Anchor | Test |
 |---|---|---|---|
 | [ok] | `ykcs11.use`: sees the token, lists a certificate, signs with RSA 2048 and P-256, generates a P-256 key | `libykcs11.so` | battery ykcs11 |
-| [open] | `ykcs11.more`: decryption, derivation, PIN operations and object writes are untried | `libykcs11.so` | (to be written) |
+| [ok] | `ykcs11.more`: RSA 2048 decryption with `9A` and ECDH P-256 with `9D`; writes a certificate, which `yubico-piv-tool` reads back, and deletes it | `libykcs11.so` | battery ykcs11 |
+| [ok] | `ykcs11.pin`: changes the PIN; reports a wrong and a blocked PIN; unblocks with the PUK when C_SetPIN is given `puk:<PUK>` as the old PIN and `pin:<PIN>` as the new one | `libykcs11.so` | battery ykcs11 |
+| [open] | `ykcs11.data`: writing a data object fails, and no PUT DATA reaches the card; inferred from the library's code: C_CreateObject takes only certificates and private keys | `libykcs11.so` | battery ykcs11 (known limit) |
+| [open] | `ykcs11.import`: importing a private key fails: IMPORT is `6D00`, not in the card | Yubico extensions | battery ykcs11 (known limit) |
 
 ## yubikey-manager 5.7.1 (default card)
 

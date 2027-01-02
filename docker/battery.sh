@@ -55,6 +55,22 @@ limit() {
     fi
 }
 
+# The client fails and says why.
+refused() { # text command...
+    local want=$1 output
+    shift
+    if output=$("$@" 2>&1 </dev/null); then
+        printf '%s\n' "succeeded:" "$output"
+        return 1
+    fi
+    printf '%s\n' "$output"
+    grep -qF -- "$want" <<<"$output"
+}
+
+# What the card has logged from line $2 of suite $1 on.
+since() { tail -n "+$2" "$OUT/card-$1.log"; }
+log_end() { echo $(($(wc -l <"$OUT/card-$1.log") + 1)); }
+
 start_card() {
     fakecard --atr "$ATR" "${CARD_FLAGS[@]}" >"$OUT/card-$1.log" 2>&1 &
     CARD_PID=$!
@@ -126,6 +142,17 @@ osc_derive() {
         cmp card.z host.z
 }
 
+# The PIN is wrong three times, which blocks it.
+osc_block() {
+    for _ in 1 2 3; do osc --login --pin 000000 --list-objects >/dev/null 2>&1; done
+}
+
+# The cause of the limit: CHANGE REFERENCE DATA (INS 24) of the PIN, with the PUK 12345678 as the old value, and no
+# RESET RETRY COUNTER (INS 2C).
+osc_unlock_sent_change() { # mark
+    since opensc "$1" | grep '^> 00240080103132333435363738' && ! since opensc "$1" | grep '^> 002C'
+}
+
 suite_opensc() {
     export PIV_EXT_AUTH_KEY="$work/mgm"
     echo "$MGM" | sed 's/../&:/g; s/:$//' >mgm
@@ -152,7 +179,15 @@ suite_opensc() {
     check "piv-tool loads the RSA 3072 certificate" osc_load 9A 01 9a.pem
     check "pkcs11-tool signs with RSA 3072 9A" osc_sign_rsa
     check "pkcs11-tool changes the PIN" osc --login --pin "$PIN" --change-pin --new-pin 654321
+    check "pkcs11-tool reports a wrong PIN" refused CKR_PIN_INCORRECT osc --login --pin 000000 --list-objects
+    osc_block
+    check "pkcs11-tool reports a blocked PIN" refused CKR_PIN_LOCKED osc --login --pin 654321 --list-objects
+    local mark
+    mark=$(log_end opensc)
+    limit "pkcs11-tool unlocks the PIN with the PUK" osc --unlock-pin --puk "$PUK" --new-pin 112233
+    check "pkcs11-tool --unlock-pin sends CHANGE REFERENCE DATA with the PUK" osc_unlock_sent_change "$mark"
     check "pkcs15-tool unblocks and resets the PIN with the PUK" pkcs15-tool --unblock-pin --puk "$PUK" --new-pin "$PIN"
+    check "pkcs11-tool signs with the reset PIN" osc_sign_rsa
 }
 
 # --- yubico-piv-tool -----------------------------------------------------------------------------------------------
@@ -198,7 +233,11 @@ suite_yubico() {
     check "set-ccc" ypt -a set-ccc
     check "change-pin" ypt -a change-pin -P "$PIN" -N 654321
     check "change-puk" ypt -a change-puk -P "$PUK" -N 87654321
+    check "reports a wrong PIN" refused "tries left before pin is blocked" ypt -a verify-pin -P 000000
+    for _ in 1 2; do ypt -a verify-pin -P 000000 >/dev/null 2>&1; done
+    check "reports a blocked PIN" refused "Pin code blocked" ypt -a verify-pin -P 654321
     check "unblock-pin" ypt -a unblock-pin -P 87654321 -N "$PIN"
+    check "verifies the PIN after unblock-pin" ypt -a verify-pin -P "$PIN"
     limit "set-mgm-key" ypt -a set-mgm-key -n "$MGM"
     limit "import-key" sh -c "openssl ecparam -name prime256v1 -genkey -noout -out k.pem && yubico-piv-tool -r '$READER' -a import-key -s 83 -i k.pem"
     limit "attest 9A" ypt -a attest -s 9a
@@ -219,6 +258,56 @@ ykc_sign_ec() {
         verifies sha256 9e.pub ec.sig
 }
 
+ykc_so() { ykc --login --login-type so --so-pin "$MGM" "$@"; }
+
+ykc_decrypt() {
+    openssl pkeyutl -encrypt -pubin -inkey 9a.pub -in msg -out cipher &&
+        ykc --login --pin "$PIN" --decrypt --mechanism RSA-PKCS --id 01 -i cipher -o plain &&
+        cmp msg plain
+}
+
+ykc_derive() {
+    openssl ecparam -name prime256v1 -genkey -noout -out peer.key &&
+        openssl pkey -in peer.key -pubout -outform DER -out peer.der &&
+        ykc --login --pin "$PIN" --derive --mechanism ECDH1-DERIVE --id 03 -i peer.der -o card.z &&
+        openssl pkeyutl -derive -inkey peer.key -peerkey 9d.pub -out host.z &&
+        cmp card.z host.z
+}
+
+# Another client asks the card: the new PIN is taken and the old one is not.
+ykc_change_pin() {
+    ykc --login --pin "$PIN" --change-pin --new-pin 654321 &&
+        ypt -a verify-pin -P 654321 &&
+        refused "tries left" ypt -a verify-pin -P "$PIN"
+}
+
+# libykcs11 takes C_SetPIN as RESET RETRY COUNTER when the old value starts `puk:` and the new one `pin:`.
+ykc_unblock() {
+    ykc --unlock-pin --puk "puk:$PUK" --new-pin "pin:$PIN" && ypt -a verify-pin -P "$PIN" && ykc_sign_rsa
+}
+
+# A new certificate for the key of 9E, written through ykcs11, read by yubico-piv-tool and checked by openssl.
+ykc_write_certificate() {
+    issue "9e written" 9e.pub written.pem &&
+        openssl x509 -in written.pem -outform DER -out written.der &&
+        ykc_so --write-object written.der --type cert --id 04 &&
+        ypt -a read-certificate -s 9e -o back.pem &&
+        openssl x509 -in back.pem -outform DER -out back.der &&
+        cmp written.der back.der &&
+        openssl verify -CAfile ca.pem back.pem
+}
+
+ykc_delete_certificate() {
+    ykc_so --delete-object --type cert --id 04 &&
+        refused "object not found" ykc --read-object --type cert --id 04 -o gone.der &&
+        ! ypt -a read-certificate -s 9e -o gone.pem
+}
+
+# The causes of the two limits: the management key is taken and then nothing is written to the card for a data object,
+# and Yubico's IMPORT (INS FE) is answered 6D00 for a private key.
+ykc_sent_no_put() { since ykcs11 "$1" | grep '^> 0087039B' && ! since ykcs11 "$1" | grep -E '^> (00|10)DB'; }
+ykc_sent_import() { since ykcs11 "$1" | grep -A1 '^> 00FE' | grep '^< 6D00'; }
+
 suite_ykcs11() {
     ypt_provision 9a RSA2048
     ypt_provision 9e ECCP256
@@ -226,7 +315,29 @@ suite_ykcs11() {
     check "ykcs11 lists the certificate of 9A" sh -c "pkcs11-tool --module $YKCS --list-objects | grep 'Certificate Object'"
     check "ykcs11 signs with RSA 9A" ykc_sign_rsa
     check "ykcs11 signs with P-256 9E" ykc_sign_ec
-    check "ykcs11 generates P-256 in 9C" ykc --login --login-type so --so-pin "$MGM" --keypairgen --key-type EC:prime256v1 --id 02
+    check "ykcs11 generates P-256 in 9C" ykc_so --keypairgen --key-type EC:prime256v1 --id 02
+    check "ykcs11 decrypts with RSA 9A" ykc_decrypt
+    ypt_generate 9d ECCP256
+    check "openssl issues a certificate for 9d" issue 9d 9d.pub 9d.pem
+    ypt_import 9d ECCP256
+    check "ykcs11 derives with ECDH 9D" ykc_derive
+    check "ykcs11 writes a certificate" ykc_write_certificate
+    check "ykcs11 deletes a certificate" ykc_delete_certificate
+    head -c 64 /dev/urandom >blob
+    openssl ecparam -name prime256v1 -genkey -noout |
+        openssl pkcs8 -topk8 -nocrypt -outform DER -out import.der
+    local mark
+    mark=$(log_end ykcs11)
+    limit "ykcs11 writes a data object" ykc_so --write-object blob --type data --application-id 2.16.840.1.101.3.7.2.96.80
+    check "ykcs11 sends no PUT DATA for a data object" ykc_sent_no_put "$mark"
+    mark=$(log_end ykcs11)
+    limit "ykcs11 imports a private key" ykc_so --write-object import.der --type privkey --id 03
+    check "ykcs11 sends IMPORT, which the card does not have" ykc_sent_import "$mark"
+    check "ykcs11 changes the PIN" ykc_change_pin
+    check "ykcs11 reports a wrong PIN" refused CKR_PIN_INCORRECT ykc --login --pin 000000 --list-objects
+    for _ in 1 2; do ykc --login --pin 000000 --list-objects >/dev/null 2>&1; done
+    check "ykcs11 reports a blocked PIN" refused CKR_PIN_LOCKED ykc --login --pin 654321 --list-objects
+    check "ykcs11 unblocks the PIN with the PUK" ykc_unblock
 }
 
 # --- yubikey-manager -----------------------------------------------------------------------------------------------
